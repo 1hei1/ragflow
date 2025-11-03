@@ -15,11 +15,12 @@
 #
 
 
+import json
 import logging
 import os
-import json
 from flask import request
 from peewee import OperationalError
+
 from api import settings
 from api.db import FileSource, StatusEnum
 from api.db.db_models import File
@@ -49,8 +50,17 @@ from api.utils.validation_utils import (
     validate_and_parse_json_request,
     validate_and_parse_request_args,
 )
+from deepdoc.parser.mineru_parser import MinerUParser, resolve_mineru_api_from_env
 from rag.nlp import search
 from rag.settings import PAGERANK_FLD
+
+ALLOWED_LAYOUT_RECOGNIZERS = {
+    "DeepDOC",
+    "Plain Text",
+    "MinerU",
+    "Docling",
+    "TCADP Parser",
+}
 
 
 @manager.route("/datasets", methods=["POST"])  # noqa: F821
@@ -479,6 +489,124 @@ def list_datasets(tenant_id):
     except OperationalError as e:
         logging.exception(e)
         return get_error_data_result(message="Database operation failed")
+
+
+@manager.route("/datasets/<dataset_id>/parser/layout", methods=["POST"])  # noqa: F821
+@token_required
+def switch_parser_layout(tenant_id, dataset_id):
+    """
+    Update the PDF layout recognizer for a dataset.
+    ---
+    tags:
+      - Datasets
+    security:
+      - ApiKeyAuth: []
+    parameters:
+      - in: path
+        name: dataset_id
+        type: string
+        required: true
+        description: Dataset identifier.
+      - in: body
+        name: body
+        required: true
+        schema:
+          type: object
+          required:
+            - layout_recognize
+          properties:
+            layout_recognize:
+              type: string
+              enum: ["DeepDOC", "Plain Text", "MinerU", "Docling", "TCADP Parser"]
+              description: Target layout recognizer.
+            mineru_backend:
+              type: string
+              description: Optional MinerU backend override (e.g. "vlm-vllm-async-engine").
+            mineru_api_base:
+              type: string
+              description: Optional MinerU API base URL to override environment configuration.
+            verify:
+              type: boolean
+              description: Whether to verify MinerU availability before applying the change.
+    responses:
+      200:
+        description: Successful operation.
+        schema:
+          type: object
+          properties:
+            data:
+              type: object
+    """
+    payload = request.get_json(silent=True) or {}
+
+    layout_raw = payload.get("layout_recognize")
+    if not isinstance(layout_raw, str) or not layout_raw.strip():
+        return get_error_argument_result(message="layout_recognize is required.")
+
+    layout = layout_raw.strip()
+    if layout not in ALLOWED_LAYOUT_RECOGNIZERS:
+        return get_error_argument_result(message=f"Unsupported layout_recognize '{layout}'.")
+
+    backend_raw = payload.get("mineru_backend")
+    api_base_raw = payload.get("mineru_api_base")
+    verify = bool(payload.get("verify", False))
+
+    if backend_raw is not None and not isinstance(backend_raw, str):
+        return get_error_argument_result(message="mineru_backend must be a string when provided.")
+    if api_base_raw is not None and not isinstance(api_base_raw, str):
+        return get_error_argument_result(message="mineru_api_base must be a string when provided.")
+
+    backend = backend_raw.strip() if isinstance(backend_raw, str) else None
+    api_base = api_base_raw.strip().rstrip("/") if isinstance(api_base_raw, str) else None
+
+    kb = KnowledgebaseService.get_or_none(id=dataset_id, tenant_id=tenant_id)
+    if kb is None:
+        return get_error_permission_result(
+            message=f"User '{tenant_id}' lacks permission for dataset '{dataset_id}'"
+        )
+
+    verification_passed = False
+    if verify and layout == "MinerU":
+        mineru_executable = os.environ.get("MINERU_EXECUTABLE", "mineru")
+        mineru_api = api_base or resolve_mineru_api_from_env()
+        try:
+            parser = MinerUParser(mineru_path=mineru_executable, mineru_api=mineru_api)
+            if not parser.check_installation():
+                return get_error_operating_result(
+                    message="MinerU verification failed. Ensure the executable or API endpoint is reachable inside the container."
+                )
+            verification_passed = True
+        except Exception as exc:  # pragma: no cover - defensive
+            logging.exception("MinerU verification failed during parser initialization.")
+            return get_error_operating_result(message=f"MinerU verification failed: {exc}")
+
+    update_payload = {"layout_recognize": layout}
+
+    if layout == "MinerU":
+        if backend_raw is not None:
+            update_payload["mineru_backend"] = backend or ""
+        if api_base_raw is not None:
+            update_payload["mineru_api_base"] = api_base or ""
+    else:
+        if backend_raw is not None:
+            update_payload["mineru_backend"] = backend or ""
+        if api_base_raw is not None:
+            update_payload["mineru_api_base"] = api_base or ""
+
+    KnowledgebaseService.update_parser_config(dataset_id, update_payload)
+    _, refreshed_kb = KnowledgebaseService.get_by_id(dataset_id)
+
+    parser_conf = refreshed_kb.parser_config if refreshed_kb and refreshed_kb.parser_config else {}
+    response_data = {
+        "dataset_id": dataset_id,
+        "layout_recognize": parser_conf.get("layout_recognize"),
+        "mineru_backend": parser_conf.get("mineru_backend"),
+        "mineru_api_base": parser_conf.get("mineru_api_base"),
+    }
+    if verification_passed:
+        response_data["verification_passed"] = True
+
+    return get_result(data=response_data)
 
 
 @manager.route('/datasets/<dataset_id>/knowledge_graph', methods=['GET'])  # noqa: F821

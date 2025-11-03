@@ -14,9 +14,11 @@
 #  limitations under the License.
 #
 import datetime
+import json
 import logging
 import pathlib
 import re
+from copy import deepcopy
 from io import BytesIO
 
 import xxhash
@@ -93,6 +95,16 @@ def upload(dataset_id, tenant_id):
         type: file
         required: true
         description: Document files to upload.
+      - in: formData
+        name: metadata
+        type: string
+        required: false
+        description: JSON object mapping filenames or `__default__` to metadata dicts.
+      - in: formData
+        name: tags
+        type: string
+        required: false
+        description: JSON object mapping filenames or `__default__` to tag lists.
     responses:
       200:
         description: Successfully uploaded documents.
@@ -129,11 +141,70 @@ def upload(dataset_id, tenant_id):
     if "file" not in request.files:
         return get_error_data_result(message="No file part!", code=settings.RetCode.ARGUMENT_ERROR)
     file_objs = request.files.getlist("file")
+    metadata_payload = request.form.get("metadata")
+    tag_payload = request.form.get("tags")
+
+    def _load_mapping(raw_payload, mapping_name):
+        if not raw_payload:
+            return {}
+        try:
+            parsed = json.loads(raw_payload)
+        except json.JSONDecodeError:
+            raise ValueError(f"`{mapping_name}` must be a valid JSON object")
+        if not isinstance(parsed, dict):
+            raise ValueError(f"`{mapping_name}` must be a JSON object keyed by file names")
+        return parsed
+
+    def _lookup_per_file(mapping, filename):
+        if not mapping:
+            return None
+        if filename in mapping:
+            return mapping[filename]
+        stemmed = pathlib.Path(filename).name
+        if stemmed in mapping:
+            return mapping[stemmed]
+        return mapping.get("__default__")
+
+    try:
+        metadata_mapping = _load_mapping(metadata_payload, "metadata")
+        tags_mapping = _load_mapping(tag_payload, "tags")
+    except ValueError as exc:
+        return get_error_data_result(message=str(exc), code=settings.RetCode.ARGUMENT_ERROR)
+
+    for key, value in metadata_mapping.items():
+        if key == "__default__" and value is None:
+            continue
+        if value is not None and not isinstance(value, dict):
+            return get_error_data_result(
+                message="Each metadata entry must be a JSON object (or null for unset).",
+                code=settings.RetCode.ARGUMENT_ERROR,
+            )
+
+    def _validate_tags(tag_value):
+        if tag_value is None:
+            return None
+        if not isinstance(tag_value, list) or not all(isinstance(tag, str) for tag in tag_value):
+            raise ValueError("Each tags entry must be a list of strings")
+        return tag_value
+
+    try:
+        tags_mapping = {k: _validate_tags(v) for k, v in tags_mapping.items()}
+    except ValueError as exc:
+        return get_error_data_result(message=str(exc), code=settings.RetCode.ARGUMENT_ERROR)
+
+    upload_context = []
     for file_obj in file_objs:
         if file_obj.filename == "":
             return get_result(message="No file selected!", code=settings.RetCode.ARGUMENT_ERROR)
         if len(file_obj.filename.encode("utf-8")) > FILE_NAME_LEN_LIMIT:
             return get_result(message=f"File name must be {FILE_NAME_LEN_LIMIT} bytes or less.", code=settings.RetCode.ARGUMENT_ERROR)
+        upload_context.append(
+            {
+                "original_name": file_obj.filename,
+                "meta_fields": deepcopy(_lookup_per_file(metadata_mapping, file_obj.filename)),
+                "tags": deepcopy(_lookup_per_file(tags_mapping, file_obj.filename)),
+            }
+        )
     """
     # total size
     total_size = 0
@@ -156,7 +227,7 @@ def upload(dataset_id, tenant_id):
         return get_result(message="\n".join(err), code=settings.RetCode.SERVER_ERROR)
     # rename key's name
     renamed_doc_list = []
-    for file in files:
+    for index, file in enumerate(files):
         doc = file[0]
         key_mapping = {
             "chunk_num": "chunk_count",
@@ -169,6 +240,16 @@ def upload(dataset_id, tenant_id):
             new_key = key_mapping.get(key, key)
             renamed_doc[new_key] = value
         renamed_doc["run"] = "UNSTART"
+        context = upload_context[index] if index < len(upload_context) else {}
+        meta_fields = context.get("meta_fields") if context else None
+        tags = context.get("tags") if context else None
+        if tags:
+            meta_fields = meta_fields or {}
+            meta_fields.setdefault("tags", tags)
+        if meta_fields:
+            DocumentService.update_meta_fields(doc["id"], meta_fields)
+            renamed_doc["meta_fields"] = meta_fields
+        renamed_doc["original_name"] = context.get("original_name") if context else doc.get("name")
         renamed_doc_list.append(renamed_doc)
     return get_result(data=renamed_doc_list)
 

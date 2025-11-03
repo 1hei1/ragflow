@@ -22,6 +22,13 @@ The embedding models included in a full edition are:
 These two embedding models are optimized specifically for English and Chinese, so performance may be compromised if you use them to embed documents in other languages.
 :::
 
+## Unreleased
+
+### Improvements
+
+- MinerU integration: added environment variables to configure the API host, port, and backend (including support for `vlm-vllm-async-engine`), plus a dataset API endpoint to switch PDF layout recognizers with in-container verification.
+- Dataset ingestion: the document upload API now accepts optional `metadata` and `tags` payloads so callers can attach metadata and tag lists in a single request.
+
 ## v0.21.1
 
 Released on October 23, 2025.

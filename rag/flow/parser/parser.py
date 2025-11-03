@@ -29,7 +29,7 @@ from api.db.services.llm_service import LLMBundle
 from api.utils import get_uuid
 from api.utils.base64_image import image2id
 from deepdoc.parser import ExcelParser
-from deepdoc.parser.mineru_parser import MinerUParser
+from deepdoc.parser.mineru_parser import MinerUParser, resolve_mineru_api_from_env
 from deepdoc.parser.pdf_parser import PlainParser, RAGFlowPdfParser, VisionParser
 from deepdoc.parser.tcadp_parser import TCADPParser
 from rag.app.naive import Docx
@@ -222,7 +222,8 @@ class Parser(ProcessBase):
             bboxes = [{"text": t} for t, _ in lines]
         elif conf.get("parse_method").lower() == "mineru":
             mineru_executable = os.environ.get("MINERU_EXECUTABLE", "mineru")
-            mineru_api = os.environ.get("MINERU_APISERVER", "http://host.docker.internal:9987")
+            mineru_api = conf.get("mineru_api_base") or resolve_mineru_api_from_env()
+            backend = (conf.get("mineru_backend") or os.environ.get("MINERU_BACKEND", "pipeline")).strip() or "pipeline"
             pdf_parser = MinerUParser(mineru_path=mineru_executable, mineru_api=mineru_api)
             if not pdf_parser.check_installation():
                 raise RuntimeError("MinerU not found. Please install it via: pip install -U 'mineru[core]'.")
@@ -232,6 +233,7 @@ class Parser(ProcessBase):
                 binary=blob,
                 callback=self.callback,
                 output_dir=os.environ.get("MINERU_OUTPUT_DIR", ""),
+                backend=backend,
                 delete_output=bool(int(os.environ.get("MINERU_DELETE_OUTPUT", 1))),
             )
             bboxes = []

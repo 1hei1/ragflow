@@ -131,12 +131,17 @@ def label_question(question, kbs):
         if kb.parser_config.get("tag_kb_ids"):
             tag_kb_ids.extend(kb.parser_config["tag_kb_ids"])
     if tag_kb_ids:
-        all_tags = get_tags_from_cache(tag_kb_ids)
-        if not all_tags:
-            all_tags = settings.retriever.all_tags_in_portion(kb.tenant_id, tag_kb_ids)
-            set_tags_to_cache(tags=all_tags, kb_ids=tag_kb_ids)
+        cached_tags = get_tags_from_cache(tag_kb_ids)
+        if cached_tags:
+            try:
+                all_tags = json.loads(cached_tags)
+            except json.JSONDecodeError:
+                all_tags = {}
         else:
-            all_tags = json.loads(all_tags)
+            all_tags = settings.retriever.all_tags_in_portion(kb.tenant_id, tag_kb_ids) or {}
+            set_tags_to_cache(tags=all_tags, kb_ids=tag_kb_ids)
+        if not isinstance(all_tags, dict):
+            all_tags = {}
         tag_kbs = KnowledgebaseService.get_by_ids(tag_kb_ids)
         if not tag_kbs:
             return tags

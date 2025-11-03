@@ -643,7 +643,10 @@ class DocumentService(CommonService):
         meta = {}
         for r in cls.model.select(*fields).where(cls.model.kb_id.in_(kb_ids)):
             doc_id = r.id
-            for k,v in r.meta_fields.items():
+            meta_fields = r.meta_fields or {}
+            if not isinstance(meta_fields, dict):
+                continue
+            for k,v in meta_fields.items():
                 if k not in meta:
                     meta[k] = {}
                 v = str(v)

@@ -15,6 +15,7 @@
 #
 import json
 import logging
+import os
 import platform
 import re
 import subprocess
@@ -27,8 +28,8 @@ from os import PathLike
 from pathlib import Path
 from queue import Empty, Queue
 from typing import Any, Callable, Optional
+
 import requests
-import os
 import zipfile
 
 import numpy as np
@@ -41,6 +42,34 @@ from deepdoc.parser.pdf_parser import RAGFlowPdfParser
 LOCK_KEY_pdfplumber = "global_shared_lock_pdfplumber"
 if LOCK_KEY_pdfplumber not in sys.modules:
     sys.modules[LOCK_KEY_pdfplumber] = threading.Lock()
+
+
+def resolve_mineru_api_from_env(fallback: str = "http://host.docker.internal:9987") -> str:
+    """
+    Resolve the MinerU API base URL from environment variables.
+
+    Priority order:
+        1. MINERU_APISERVER (full URL)
+        2. MINERU_API_SCHEME + MINERU_API_HOST + MINERU_API_PORT
+        3. fallback (defaults to http://host.docker.internal:9987)
+
+    Returns:
+        str: The resolved base URL (without trailing slash).
+    """
+    base = os.environ.get("MINERU_APISERVER")
+    if base:
+        return base.rstrip("/")
+
+    scheme = os.environ.get("MINERU_API_SCHEME", "http").strip() or "http"
+    host = os.environ.get("MINERU_API_HOST", "host.docker.internal").strip()
+    port = os.environ.get("MINERU_API_PORT", "").strip()
+
+    if host:
+        if port:
+            return f"{scheme}://{host}:{port}"
+        return f"{scheme}://{host}"
+
+    return fallback.rstrip("/")
 
 
 class MinerUContentType(StrEnum):

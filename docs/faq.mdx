@@ -543,7 +543,20 @@ uv pip install -U "mineru[core]" -i https://mirrors.aliyun.com/pypi/simple
 1. Set `MINERU_EXECUTABLE` (default: `mineru`) to the path of the MinerU executable.
 2. Set `MINERU_DELETE_OUTPUT` to `0` to keep MinerU's output. (Default: `1`, which deletes temporary output)
 3. Set `MINERU_OUTPUT_DIR` to specify the output directory for MinerU.
-4. Set `MINERU_BACKEND` to `"pipeline"`. (Options: `"pipeline"` (default) | `"vlm-transformers"`)
+4. Configure the MinerU API endpoint: either set `MINERU_APISERVER` to the full base URL (for example `http://mineru:9987`), or leave it empty and provide `MINERU_API_HOST`, `MINERU_API_PORT`, and (optionally) `MINERU_API_SCHEME` to build the URL automatically.
+5. Set `MINERU_BACKEND` to the backend you need. The default is now `"vlm-vllm-async-engine"`, and the available options are `"pipeline"`, `"vlm-transformers"`, and `"vlm-vllm-async-engine"`.
+
+You can switch the parser used for PDF ingestion through the REST API without leaving the container. Call:
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer <API_TOKEN>" \
+  -H "Content-Type: application/json" \
+  http://<ragflow-host>/api/v1/datasets/<dataset_id>/parser/layout \
+  -d '{"layout_recognize": "MinerU", "mineru_backend": "vlm-vllm-async-engine", "verify": true}'
+```
+
+When `verify` is set to `true`, the MinerU availability check runs inside the running Docker container to keep host environments untouched.
 
 :::tip NOTE
 For information about other environment variables natively supported by MinerU, see [here](https://opendatalab.github.io/MinerU/usage/cli_tools/#environment-variables-description).

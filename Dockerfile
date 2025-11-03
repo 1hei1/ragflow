@@ -35,8 +35,9 @@ ENV DEBIAN_FRONTEND=noninteractive
 # Building C extensions: libpython3-dev libgtk-4-1 libnss3 xdg-utils libgbm-dev
 RUN --mount=type=cache,id=ragflow_apt,target=/var/cache/apt,sharing=locked \
     if [ "$NEED_MIRROR" == "1" ]; then \
-        sed -i 's|http://ports.ubuntu.com|http://mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list; \
-        sed -i 's|http://archive.ubuntu.com|http://mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list; \
+        sed -i 's|http://ports.ubuntu.com| http://mirrors.ustc.edu.cn|g' /etc/apt/sources.list; \
+        sed -i 's|http://archive.ubuntu.com| http://mirrors.ustc.edu.cn|g' /etc/apt/sources.list; \
+        sed -i 's|http://security.ubuntu.com| http://mirrors.ustc.edu.cn|g' /etc/apt/sources.list; \
     fi; \
     rm -f /etc/apt/apt.conf.d/docker-clean && \
     echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache && \
@@ -54,11 +55,11 @@ RUN --mount=type=cache,id=ragflow_apt,target=/var/cache/apt,sharing=locked \
     apt install -y ghostscript
 
 RUN if [ "$NEED_MIRROR" == "1" ]; then \
-        pip3 config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple && \
-        pip3 config set global.trusted-host pypi.tuna.tsinghua.edu.cn; \
+        pip3 config set global.index-url https://mirrors.aliyun.com/pypi/simple && \
+        pip3 config set global.trusted-host mirrors.aliyun.com; \
         mkdir -p /etc/uv && \
         echo "[[index]]" > /etc/uv/uv.toml && \
-        echo 'url = "https://pypi.tuna.tsinghua.edu.cn/simple"' >> /etc/uv/uv.toml && \
+        echo 'url = "https://mirrors.aliyun.com/pypi/simple"' >> /etc/uv/uv.toml && \
         echo "default = true" >> /etc/uv/uv.toml; \
     fi; \
     pipx install uv
@@ -138,15 +139,28 @@ WORKDIR /ragflow
 # install dependencies from uv.lock file
 COPY pyproject.toml uv.lock ./
 
-# https://github.com/astral-sh/uv/issues/10462
-# uv records index url into uv.lock but doesn't failover among multiple indexes
+# 修复 uv 在国内镜像 403 时无法 fallback 的问题
 RUN --mount=type=cache,id=ragflow_uv,target=/root/.cache/uv,sharing=locked \
+    set -eux; \
+    # 安装 setuptools，避免 flasgger 构建时报错
+    pip install --upgrade pip setuptools wheel; \
+    \
     if [ "$NEED_MIRROR" == "1" ]; then \
-        sed -i 's|pypi.org|pypi.tuna.tsinghua.edu.cn|g' uv.lock; \
+        echo "Using Aliyun mirror..."; \
+        sed -i 's|https://pypi.org/simple|https://mirrors.aliyun.com/pypi/simple|g' uv.lock; \
+        sed -i 's|http://pypi.org/simple|https://mirrors.aliyun.com/pypi/simple|g' uv.lock; \
     else \
-        sed -i 's|pypi.tuna.tsinghua.edu.cn|pypi.org|g' uv.lock; \
+        sed -i 's|https://mirrors.aliyun.com/pypi/simple|https://pypi.org/simple|g' uv.lock; \
     fi; \
-    uv sync --python 3.10 --frozen
+    \
+    echo "Attempting uv sync with frozen lock..."; \
+    uv sync --python 3.10 --frozen || { \
+        echo "⚠️ Mirror sync failed, retrying with official PyPI..."; \
+        sed -i 's|https://mirrors.aliyun.com/pypi/simple|https://pypi.org/simple|g' uv.lock; \
+        uv sync --python 3.10 --frozen || uv sync --python 3.10; \
+    }
+
+
 
 COPY web web
 COPY docs docs

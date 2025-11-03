@@ -751,6 +751,81 @@ Failure:
 
 ---
 
+### Update dataset parser layout
+
+**POST** `/api/v1/datasets/{dataset_id}/parser/layout`
+
+Updates the PDF parser configuration for a dataset. This matches the layout recognizer selector in the web console and allows MinerU-specific options (backend, API base URL, connectivity check) to be set through the API.
+
+#### Request
+
+- Method: POST
+- URL: `/api/v1/datasets/{dataset_id}/parser/layout`
+- Headers:
+  - `'Content-Type: application/json'`
+  - `'Authorization: Bearer <YOUR_API_KEY>'`
+
+##### Request example
+
+```bash
+curl --request POST \
+     --url http://{address}/api/v1/datasets/{dataset_id}/parser/layout \
+     --header 'Content-Type: application/json' \
+     --header 'Authorization: Bearer <YOUR_API_KEY>' \
+     --data '{
+       "layout_recognize": "MinerU",
+       "mineru_backend": "vlm-vllm-async-engine",
+       "mineru_api_base": "http://mineru:9987",
+       "verify": true
+     }'
+```
+
+##### Request parameters
+
+- `dataset_id` (*Path parameter*), `string`, *Required*  
+  Dataset identifier.
+
+- `layout_recognize` (*Body parameter*), `string`, *Required*  
+  Target layout recognizer. Supported values: `"DeepDOC"`, `"Plain Text"`, `"MinerU"`, `"Docling"`, `"TCADP Parser"`.
+
+- `mineru_backend` (*Body parameter*), `string`  
+  Optional MinerU backend override (for example `"pipeline"`, `"vlm-transformers"`, `"vlm-vllm-async-engine"`). Ignored when `layout_recognize` is not `"MinerU"`.
+
+- `mineru_api_base` (*Body parameter*), `string`  
+  Optional MinerU API base URL. If omitted, the service falls back to environment variables (`MINERU_APISERVER` or the `MINERU_API_{SCHEME,HOST,PORT}` trio).
+
+- `verify` (*Body parameter*), `boolean`  
+  When `true`, the server validates MinerU connectivity (CLI or API) inside the container before saving the configuration. Defaults to `false`.
+
+#### Response
+
+Success:
+
+```json
+{
+    "code": 0,
+    "data": {
+        "dataset_id": "f15e7340b63a11f0a7670aff704c5004",
+        "layout_recognize": "MinerU",
+        "mineru_backend": "vlm-vllm-async-engine",
+        "mineru_api_base": "http://mineru:9987",
+        "verification_passed": true
+    },
+    "message": "success"
+}
+```
+
+Failure (example when verification fails):
+
+```json
+{
+    "code": 103,
+    "message": "MinerU verification failed. Ensure the executable or API endpoint is reachable inside the container."
+}
+```
+
+---
+
 ### List datasets
 
 **GET** `/api/v1/datasets?page={page}&page_size={page_size}&orderby={orderby}&desc={desc}&name={dataset_name}&id={dataset_id}`
@@ -993,6 +1068,8 @@ Uploads documents to a specified dataset.
   - `'Authorization: Bearer <YOUR_API_KEY>'`
 - Form:
   - `'file=@{FILE_PATH}'`
+  - `'metadata={...}'` *(optional, JSON string)*
+  - `'tags={...}'` *(optional, JSON string)*
 
 ##### Request example
 
@@ -1002,7 +1079,9 @@ curl --request POST \
      --header 'Content-Type: multipart/form-data' \
      --header 'Authorization: Bearer <YOUR_API_KEY>' \
      --form 'file=@./test1.txt' \
-     --form 'file=@./test2.pdf'
+     --form 'file=@./test2.pdf' \
+     --form 'metadata={"test1.txt":{"author":"ACME","source_url":"https://example.com/ref"},"__default__":{"region":"us-east"}}' \
+     --form 'tags={"test1.txt":["policy","2025"],"__default__":["knowledge-base"]}'
 ```
 
 ##### Request parameters
@@ -1011,6 +1090,13 @@ curl --request POST \
   The ID of the dataset to which the documents will be uploaded.
 - `'file'`: (*Body parameter*)  
   A document to upload.
+- `'metadata'`: (*Body parameter*) `object`, optional  
+  JSON string that maps file names to metadata dictionaries.  
+  - Keys can be exact file names (with or without path) or the special key `"__default__"` used as a fallback.  
+  - Values must be JSON objects. These values will be written into the document's `meta_fields`.
+- `'tags'`: (*Body parameter*) `object`, optional  
+  JSON string that maps file names (or `"__default__"`) to a list of tag strings.  
+  Tag lists will be merged into the document metadata under the `"tags"` key.
 
 #### Response
 
@@ -1027,6 +1113,14 @@ Success:
             "id": "b330ec2e91ec11efbc510242ac120004",
             "location": "1.txt",
             "name": "1.txt",
+            "meta_fields": {
+                "author": "ACME",
+                "tags": [
+                    "policy",
+                    "2025"
+                ]
+            },
+            "original_name": "1.txt",
             "parser_config": {
                 "chunk_token_num": 128,
                 "delimiter": "\\n",

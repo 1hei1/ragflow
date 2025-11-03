@@ -523,6 +523,8 @@ class Dealer:
         return True
 
     def tag_query(self, question: str, tenant_ids: str | list[str], kb_ids: list[str], all_tags, topn_tags=3, S=1000):
+        if not isinstance(all_tags, dict):
+            all_tags = {}
         if isinstance(tenant_ids, str):
             idx_nms = index_name(tenant_ids)
         else:
