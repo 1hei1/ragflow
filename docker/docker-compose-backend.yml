@@ -1,0 +1,18 @@
+include:
+  - ./docker-compose-base.yml
+
+services:
+  ragflow-backend:
+    image: ragflow-backend:latest
+    env_file: .env
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "${SVR_HTTP_PORT:-9380}:9380"
+    volumes:
+      - ./service_conf.yaml.template:/ragflow/conf/service_conf.yaml.template
+      - ./ragflow-logs:/ragflow/logs
+    restart: on-failure
+    networks:
+      - ragflow
